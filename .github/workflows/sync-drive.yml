@@ -12,10 +12,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download audio from Google Drive
+      - name: Download new audio from Google Drive
         run: |
           python3 - << 'EOF'
-          import json, os, urllib.request, concurrent.futures
+          import json, urllib.request, concurrent.futures
           from pathlib import Path
 
           INDEX_URL = "https://script.google.com/macros/s/AKfycbxiUpOGXTrEakXwatsp4YZaF0DI2ve_mieVyAtwDfm1ZTiOarsr4xH_fy2XEch60f255w/exec"
@@ -26,7 +26,6 @@ jobs:
           raw = urllib.request.urlopen(req, timeout=30).read().decode("utf-8")
           data = json.loads(raw)
 
-          # Поддержка форматов списка или словаря из Apps Script
           entries = {}
           if isinstance(data, dict):
               for k, v in data.items():
@@ -39,15 +38,15 @@ jobs:
                       name = str(item["name"]).rsplit(".", 1)[0].strip().lower()
                       entries[name] = str(item["id"])
 
-          print(f"Found {len(entries)} entries")
+          print(f"Found {len(entries)} entries in index")
           Path("index.json").write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
 
           unique_ids = sorted(set(entries.values()))
+          missing_ids = [fid for fid in unique_ids if not ((audio_dir / f"{fid}.wav").exists() and (audio_dir / f"{fid}.wav").stat().st_size > 44)]
+          print(f"Skipped existing: {len(unique_ids) - len(missing_ids)}, downloading only new: {len(missing_ids)}")
 
           def download_one(fid):
               out = audio_dir / f"{fid}.wav"
-              if out.exists() and out.stat().st_size > 44:
-                  return True
               urls = [
                   f"https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t",
                   f"https://drive.google.com/uc?export=download&confirm=t&id={fid}",
@@ -64,9 +63,12 @@ jobs:
               print(f"FAILED: {fid}")
               return False
 
-          with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
-              results = list(ex.map(download_one, unique_ids))
-          print(f"Downloaded {sum(results)}/{len(unique_ids)} files")
+          if missing_ids:
+              with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+                  results = list(ex.map(download_one, missing_ids))
+              print(f"Downloaded {sum(results)}/{len(missing_ids)} new files")
+          else:
+              print("All audio files are already up to date.")
           EOF
 
       - name: Commit and push files
@@ -74,5 +76,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add index.json audio/
-          git diff --staged --quiet || git commit -m "Sync CASSIE audio from Google Drive"
+          git diff --staged --quiet || git commit -m "Sync new CASSIE audio from Google Drive"
           git push
